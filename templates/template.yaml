@@ -1,0 +1,992 @@
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: 63475055e5ee4f6db5c7962e66eee33a
+      name: Templates/Applications
+  templates:
+    - uuid: 0935cf5b6e3f4aeab5b0a69b0d1f058c
+      template: Template Harbor by HTTP
+      name: Template Harbor by HTTP
+      description: |
+        Harbor monitoring through the public health API and native exporter metrics.
+        Designed for Zabbix 8.0 and Harbor 2.2+ with metrics enabled. No agent or Prometheus server required.
+        Configure HARBOR.URL and HARBOR.METRICS.URL macros. Protect the exporter endpoint with network access rules.
+      groups:
+        - name: Templates/Applications
+      macros:
+        - macro: '{$HARBOR.URL}'
+          value: https://harbor.example.com
+          description: Harbor public URL, without a trailing slash.
+        - macro: '{$HARBOR.METRICS.URL}'
+          value: http://harbor.example.com:9090/metrics
+          description: Direct exporter endpoint. For Helm, use the exporter Service URL reachable by the server/proxy.
+        - macro: '{$HARBOR.INTERVAL}'
+          value: 1m
+          description: HTTP collection interval.
+        - macro: '{$HARBOR.TIMEOUT}'
+          value: 10s
+          description: HTTP request timeout.
+        - macro: '{$HARBOR.NODATA}'
+          value: 5m
+          description: Alert when valid health or exporter data stops arriving.
+        - macro: '{$HARBOR.QUOTA.WARN}'
+          value: '80'
+          description: Warning quota usage percentage.
+        - macro: '{$HARBOR.QUOTA.CRIT}'
+          value: '90'
+          description: Critical quota usage percentage; must be above warning.
+        - macro: '{$HARBOR.QUEUE.MAX}'
+          value: '100'
+          description: Maximum acceptable queued tasks for 10 minutes.
+        - macro: '{$HARBOR.PROJECT.MATCHES}'
+          value: .*
+          description: Regular expression selecting projects for discovery.
+      items:
+        - uuid: 1773c64d173941eea7d0bbac4a1daa22
+          name: 'Harbor: get health'
+          type: HTTP_AGENT
+          key: harbor.health.get
+          history: '0'
+          trends: '0'
+          tags:
+            - tag: component
+              value: harbor
+          delay: '{$HARBOR.INTERVAL}'
+          value_type: TEXT
+          url: '{$HARBOR.URL}/api/v2.0/health'
+          timeout: '{$HARBOR.TIMEOUT}'
+          status_codes: '200'
+          follow_redirects: NO
+          verify_peer: YES
+          verify_host: YES
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  var data = JSON.parse(value);
+                  if (!data || (data.status !== 'healthy' && data.status !== 'unhealthy') ||
+                      !Array.isArray(data.components) || !data.components.length) throw 'Invalid Harbor health response';
+                  var names = {};
+                  for (var i = 0; i < data.components.length; i++) {
+                    var c = data.components[i];
+                    if (!c || typeof c.name !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(c.name) || names['$' + c.name] ||
+                        (c.status !== 'healthy' && c.status !== 'unhealthy')) throw 'Invalid Harbor component';
+                    names['$' + c.name] = true;
+                  }
+                  return value;
+          description: Collected by the Zabbix server/proxy. Raw payload is not stored. TLS verification is enabled.
+        - uuid: 42e607a5e67c41db9d98d308001eb8d2
+          name: 'Harbor: get exporter metrics'
+          type: HTTP_AGENT
+          key: harbor.metrics.get
+          history: '0'
+          trends: '0'
+          tags:
+            - tag: component
+              value: harbor
+          delay: '{$HARBOR.INTERVAL}'
+          value_type: TEXT
+          url: '{$HARBOR.METRICS.URL}'
+          timeout: '{$HARBOR.TIMEOUT}'
+          status_codes: '200'
+          follow_redirects: NO
+          verify_peer: YES
+          verify_host: YES
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  if (!/^harbor_health(?:\{[^\r\n]*\})?\s+[01](?:\.0+)?(?:\s|$)/m.test(value))
+                    throw 'Missing or invalid harbor_health metric';
+                  return value;
+          description: Collected by the Zabbix server/proxy. Raw payload is not stored. TLS verification is enabled.
+        - uuid: 507fd6c5473a4b57ba0cc89e4c417834
+          name: 'Harbor: overall health'
+          type: DEPENDENT
+          key: harbor.health
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: harbor
+          master_item:
+            key: harbor.health.get
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  if (value === 'healthy') return 1;
+                  if (value === 'unhealthy') return 0;
+                  throw 'Unknown Harbor health status: ' + value;
+          valuemap: &a1
+            name: Service state
+          triggers:
+            - uuid: 2180d2f7e6524749a00a7360c522a1d7
+              expression: max(/Template Harbor by HTTP/harbor.health,3m)=0
+              name: 'Harbor: overall health is degraded'
+              priority: HIGH
+            - uuid: 95e16770d37f4f46a312bd757a1f4fc1
+              expression: nodata(/Template Harbor by HTTP/harbor.health,{$HARBOR.NODATA})=1
+              name: 'Harbor: no valid health data'
+              priority: HIGH
+        - uuid: 0a5eb74f25ea4fc29b5547e97bc12701
+          name: 'Harbor: exporter health'
+          type: DEPENDENT
+          key: harbor.exporter.health
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: harbor
+          master_item:
+            key: harbor.metrics.get
+          preprocessing:
+            - type: PROMETHEUS_PATTERN
+              parameters:
+                - harbor_health
+                - value
+                - ''
+          valuemap: *a1
+          triggers:
+            - uuid: 7302330c5f0741febc98e1145cfa4d80
+              expression: max(/Template Harbor by HTTP/harbor.exporter.health,3m)=0
+              name: 'Harbor: exporter reports degraded health'
+              priority: WARNING
+            - uuid: ecca17fb49a24fdbad20c1908117c67f
+              expression: nodata(/Template Harbor by HTTP/harbor.exporter.health,{$HARBOR.NODATA})=1
+              name: 'Harbor: no valid exporter data'
+              priority: HIGH
+        - uuid: 81aa3593e69f433bb7835aa5722027fc
+          name: 'Harbor: core status'
+          type: DEPENDENT
+          key: harbor.component.status[core]
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: core
+          master_item:
+            key: harbor.health.get
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.components[?(@.name=="core")].status.first()
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  if (value === 'healthy') return 1;
+                  if (value === 'unhealthy') return 0;
+                  throw 'Unknown Harbor health status: ' + value;
+          valuemap: *a1
+          description: Dashboard item. Component alerts are generated by component discovery.
+        - uuid: 2e712ac1c74e42ef917ee057a4675819
+          name: 'Harbor: registry status'
+          type: DEPENDENT
+          key: harbor.component.status[registry]
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: registry
+          master_item:
+            key: harbor.health.get
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.components[?(@.name=="registry")].status.first()
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  if (value === 'healthy') return 1;
+                  if (value === 'unhealthy') return 0;
+                  throw 'Unknown Harbor health status: ' + value;
+          valuemap: *a1
+          description: Dashboard item. Component alerts are generated by component discovery.
+        - uuid: 2b08fcd5df3a410799eecfd994a2465d
+          name: 'Harbor: database status'
+          type: DEPENDENT
+          key: harbor.component.status[database]
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: database
+          master_item:
+            key: harbor.health.get
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.components[?(@.name=="database")].status.first()
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  if (value === 'healthy') return 1;
+                  if (value === 'unhealthy') return 0;
+                  throw 'Unknown Harbor health status: ' + value;
+          valuemap: *a1
+          description: Dashboard item. Component alerts are generated by component discovery.
+        - uuid: 4fc29e6730604e50b8c8ffc65fc5b347
+          name: 'Harbor: redis status'
+          type: DEPENDENT
+          key: harbor.component.status[redis]
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: redis
+          master_item:
+            key: harbor.health.get
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.components[?(@.name=="redis")].status.first()
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  if (value === 'healthy') return 1;
+                  if (value === 'unhealthy') return 0;
+                  throw 'Unknown Harbor health status: ' + value;
+          valuemap: *a1
+          description: Dashboard item. Component alerts are generated by component discovery.
+        - uuid: 5b627664039e4bd9bb58261ef8c2605f
+          name: 'Harbor: unhealthy components'
+          type: DEPENDENT
+          key: harbor.components.unhealthy
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: harbor
+          master_item:
+            key: harbor.health.get
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  var data = JSON.parse(value);
+                  return data.components.filter(function(c) { return c.status === 'unhealthy'; }).length;
+        - uuid: 51d0af9389a14e66b313a9fdc8ec6bb3
+          name: 'Harbor: projects'
+          type: DEPENDENT
+          key: harbor.projects
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: harbor
+          master_item:
+            key: harbor.metrics.get
+          preprocessing:
+            - type: PROMETHEUS_PATTERN
+              parameters:
+                - harbor_project_total
+                - function
+                - sum
+          description: Sum of the exporter series. Missing metrics are not replaced with zero.
+        - uuid: 1684bc03c9fa4d1d9d337fa54b718d0c
+          name: 'Harbor: repositories'
+          type: DEPENDENT
+          key: harbor.repositories
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: harbor
+          master_item:
+            key: harbor.metrics.get
+          preprocessing:
+            - type: PROMETHEUS_PATTERN
+              parameters:
+                - harbor_project_repo_total
+                - function
+                - sum
+          description: Sum of the exporter series. Missing metrics are not replaced with zero.
+        - uuid: a4740ad4f65e448cb56b84e1bcfda95c
+          name: 'Harbor: artifacts'
+          type: DEPENDENT
+          key: harbor.artifacts
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: harbor
+          master_item:
+            key: harbor.metrics.get
+          preprocessing:
+            - type: PROMETHEUS_PATTERN
+              parameters:
+                - harbor_project_artifact_total
+                - function
+                - sum
+          description: Sum of the exporter series. Missing metrics are not replaced with zero.
+        - uuid: 4d7ded8b3a7d4d3ca608ec34cc371678
+          name: 'Harbor: project storage used'
+          type: DEPENDENT
+          key: harbor.storage.used
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: harbor
+          master_item:
+            key: harbor.metrics.get
+          preprocessing:
+            - type: PROMETHEUS_PATTERN
+              parameters:
+                - harbor_project_quota_usage_byte
+                - function
+                - sum
+          units: B
+          description: Sum of the exporter series. Missing metrics are not replaced with zero.
+        - uuid: 531ed3913ec741b5b47f3d00c9cc83f5
+          name: 'Harbor: queued tasks'
+          type: DEPENDENT
+          key: harbor.tasks.queued
+          history: 30d
+          trends: 365d
+          tags:
+            - tag: component
+              value: harbor
+          master_item:
+            key: harbor.metrics.get
+          preprocessing:
+            - type: PROMETHEUS_PATTERN
+              parameters:
+                - harbor_task_queue_size
+                - function
+                - sum
+          description: Sum of the exporter series. Missing metrics are not replaced with zero.
+          triggers:
+            - uuid: 0be9e7b9e3e441ef867d6a94a10c9661
+              expression: min(/Template Harbor by HTTP/harbor.tasks.queued,10m)>{$HARBOR.QUEUE.MAX}
+              name: 'Harbor: task queue is high'
+              priority: WARNING
+      discovery_rules:
+        - uuid: 1d54227c13bc47ecb7ec0c8b372b70e5
+          name: 'Harbor: component discovery'
+          type: DEPENDENT
+          key: harbor.components.discovery
+          master_item:
+            key: harbor.health.get
+          lifetime: 7d
+          enabled_lifetime_type: DISABLE_AFTER
+          enabled_lifetime: 1h
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.components
+          lld_macro_paths:
+            - lld_macro: '{#COMPONENT}'
+              path: $.name
+          item_prototypes:
+            - uuid: 6bf30d6a6b254870b1bdc0f62c1df2e9
+              name: 'Harbor component {#COMPONENT}: health'
+              type: DEPENDENT
+              key: harbor.component.health["{#COMPONENT}"]
+              history: 30d
+              trends: 365d
+              tags:
+                - tag: component
+                  value: '{#COMPONENT}'
+              master_item:
+                key: harbor.health.get
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.components[?(@.name=="{#COMPONENT}")].status.first()
+                - type: JAVASCRIPT
+                  parameters:
+                    - |-
+                      if (value === 'healthy') return 1;
+                      if (value === 'unhealthy') return 0;
+                      throw 'Unknown Harbor health status: ' + value;
+              valuemap: *a1
+              trigger_prototypes:
+                - uuid: 4ee6feb7c2d3442781fa1ec847baaea9
+                  expression: max(/Template Harbor by HTTP/harbor.component.health["{#COMPONENT}"],3m)=0
+                  name: 'Harbor component {#COMPONENT}: unhealthy'
+                  priority: HIGH
+                - uuid: cf4bbd9b7842468db1deb511f123e8f4
+                  expression: nodata(/Template Harbor by HTTP/harbor.component.health["{#COMPONENT}"],{$HARBOR.NODATA})=1
+                  name: 'Harbor component {#COMPONENT}: no health data'
+                  priority: WARNING
+        - uuid: 832e5fcec511437d9c0ec20ada4404c6
+          name: 'Harbor: project discovery'
+          type: DEPENDENT
+          key: harbor.projects.discovery
+          master_item:
+            key: harbor.metrics.get
+          lifetime: 7d
+          preprocessing:
+            - type: PROMETHEUS_TO_JSON
+              parameters:
+                - harbor_project_repo_total
+            - type: JAVASCRIPT
+              parameters:
+                - |-
+                  var rows = JSON.parse(value), seen = {}, result = [];
+                  for (var i = 0; i < rows.length; i++) {
+                    var name = rows[i].labels.project_name;
+                    if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/.test(name)) throw 'Invalid Harbor project name';
+                    if (!seen['$' + name]) { seen['$' + name] = true; result.push({'{#PROJECT}': name}); }
+                  }
+                  return JSON.stringify(result);
+          filter:
+            conditions:
+              - macro: '{#PROJECT}'
+                value: '{$HARBOR.PROJECT.MATCHES}'
+                operator: MATCHES_REGEX
+                formulaid: A
+          item_prototypes:
+            - uuid: 63c2aa21ccce4fdc84e837fbf789800f
+              name: 'Harbor project {#PROJECT}: repositories'
+              type: DEPENDENT
+              key: harbor.project.repositories["{#PROJECT}"]
+              history: 30d
+              trends: 365d
+              tags:
+                - tag: component
+                  value: project
+                - tag: project
+                  value: '{#PROJECT}'
+              master_item:
+                key: harbor.metrics.get
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - harbor_project_repo_total{project_name="{#PROJECT}"}
+                    - function
+                    - sum
+            - uuid: 8d6c2d59017e43668f52a99aec37de9e
+              name: 'Harbor project {#PROJECT}: storage used'
+              type: DEPENDENT
+              key: harbor.project.storage.used["{#PROJECT}"]
+              history: 30d
+              trends: 365d
+              tags:
+                - tag: component
+                  value: project
+                - tag: project
+                  value: '{#PROJECT}'
+              master_item:
+                key: harbor.metrics.get
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - harbor_project_quota_usage_byte{project_name="{#PROJECT}"}
+                    - function
+                    - sum
+              units: B
+            - uuid: 2a02b21a538c4d05bdb9d98f261215c1
+              name: 'Harbor project {#PROJECT}: storage quota'
+              type: DEPENDENT
+              key: harbor.project.storage.quota["{#PROJECT}"]
+              history: 30d
+              trends: 365d
+              tags:
+                - tag: component
+                  value: project
+                - tag: project
+                  value: '{#PROJECT}'
+              master_item:
+                key: harbor.metrics.get
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - harbor_project_quota_byte{project_name="{#PROJECT}"}
+                    - function
+                    - sum
+              units: B
+              value_type: FLOAT
+              description: A negative value means unlimited quota. Zero is also treated as no positive quota for percentage calculations.
+            - uuid: 658f6fd74be74b9d96667cd7de39add0
+              name: 'Harbor project {#PROJECT}: artifacts'
+              type: DEPENDENT
+              key: harbor.project.artifacts["{#PROJECT}"]
+              history: 30d
+              trends: 365d
+              tags:
+                - tag: component
+                  value: project
+                - tag: project
+                  value: '{#PROJECT}'
+              master_item:
+                key: harbor.metrics.get
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - harbor_project_artifact_total{project_name="{#PROJECT}"}
+                    - function
+                    - sum
+            - uuid: 2e507c3daced45728438c5e947f88ccf
+              name: 'Harbor project {#PROJECT}: quota used'
+              type: DEPENDENT
+              key: harbor.project.quota.pct["{#PROJECT}"]
+              history: 30d
+              trends: 365d
+              tags:
+                - tag: component
+                  value: project
+                - tag: project
+                  value: '{#PROJECT}'
+              master_item:
+                key: harbor.metrics.get
+              preprocessing:
+                - type: PROMETHEUS_TO_JSON
+                  parameters:
+                    - '{__name__=~"harbor_project_quota_(usage_byte|byte)"}'
+                - type: JAVASCRIPT
+                  parameters:
+                    - |-
+                      var rows = JSON.parse(value), used = null, quota = null;
+                      for (var i = 0; i < rows.length; i++) {
+                        if (rows[i].labels.project_name !== '{#PROJECT}') continue;
+                        var n = Number(rows[i].value);
+                        if (!isFinite(n)) throw 'Non-finite project quota metric';
+                        if (rows[i].name === 'harbor_project_quota_usage_byte') {
+                          if (used !== null) throw 'Duplicate project usage metric';
+                          used = n;
+                        }
+                        if (rows[i].name === 'harbor_project_quota_byte') {
+                          if (quota !== null) throw 'Duplicate project quota metric';
+                          quota = n;
+                        }
+                      }
+                      if (used === null || quota === null || used < 0) throw 'Missing or invalid project quota metrics';
+                      return quota > 0 ? 100 * used / quota : 0;
+              units: '%'
+              value_type: FLOAT
+              description: Returns 0 for unlimited or zero quotas. Missing metrics remain unsupported.
+              trigger_prototypes:
+                - uuid: 15675b43be71411ebfa72af7d46cda99
+                  expression: min(/Template Harbor by HTTP/harbor.project.quota.pct["{#PROJECT}"],5m)>{$HARBOR.QUOTA.CRIT}
+                  name: 'Harbor project {#PROJECT}: quota usage is critical'
+                  priority: HIGH
+                - uuid: 4e94afa81fa545a481f551f06f1ff105
+                  expression: min(/Template Harbor by HTTP/harbor.project.quota.pct["{#PROJECT}"],5m)>{$HARBOR.QUOTA.WARN}
+                  name: 'Harbor project {#PROJECT}: quota usage is high'
+                  priority: WARNING
+                  dependencies:
+                    - name: 'Harbor project {#PROJECT}: quota usage is critical'
+                      expression: min(/Template Harbor by HTTP/harbor.project.quota.pct["{#PROJECT}"],5m)>{$HARBOR.QUOTA.CRIT}
+          graph_prototypes:
+            - uuid: 51b7f9201a2c4293b67ad5e6e8245c32
+              name: 'Harbor project {#PROJECT}: storage used'
+              graph_items:
+                - color: 7BC99A
+                  item:
+                    host: Template Harbor by HTTP
+                    key: harbor.project.storage.used["{#PROJECT}"]
+      dashboards:
+        - uuid: 5d38c16c17134083881a5e486487e6a8
+          name: Harbor overview
+          pages:
+            - name: Instance overview
+              widgets:
+                - type: item
+                  name: Harbor status
+                  x: '0'
+                  y: '0'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.health
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: E58F8F
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.1.color
+                      value: 7BC99A
+                    - type: STRING
+                      name: thresholds.1.threshold
+                      value: '1'
+                - type: item
+                  name: Exporter status
+                  x: '12'
+                  y: '0'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.exporter.health
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: E58F8F
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.1.color
+                      value: 7BC99A
+                    - type: STRING
+                      name: thresholds.1.threshold
+                      value: '1'
+                - type: item
+                  name: core status
+                  x: '24'
+                  y: '0'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.component.status[core]
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: E58F8F
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.1.color
+                      value: 7BC99A
+                    - type: STRING
+                      name: thresholds.1.threshold
+                      value: '1'
+                - type: item
+                  name: registry status
+                  x: '36'
+                  y: '0'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.component.status[registry]
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: E58F8F
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.1.color
+                      value: 7BC99A
+                    - type: STRING
+                      name: thresholds.1.threshold
+                      value: '1'
+                - type: item
+                  name: database status
+                  x: '48'
+                  y: '0'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.component.status[database]
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: E58F8F
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.1.color
+                      value: 7BC99A
+                    - type: STRING
+                      name: thresholds.1.threshold
+                      value: '1'
+                - type: item
+                  name: redis status
+                  x: '60'
+                  y: '0'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.component.status[redis]
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: E58F8F
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '0'
+                    - type: STRING
+                      name: thresholds.1.color
+                      value: 7BC99A
+                    - type: STRING
+                      name: thresholds.1.threshold
+                      value: '1'
+                - type: item
+                  name: Projects
+                  x: '0'
+                  y: '4'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.projects
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                - type: item
+                  name: Repositories
+                  x: '12'
+                  y: '4'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.repositories
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                - type: item
+                  name: Artifacts
+                  x: '24'
+                  y: '4'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.artifacts
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                - type: item
+                  name: Storage used
+                  x: '36'
+                  y: '4'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.storage.used
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                - type: item
+                  name: Queued tasks
+                  x: '48'
+                  y: '4'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.tasks.queued
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                - type: item
+                  name: Unhealthy components
+                  x: '60'
+                  y: '4'
+                  width: '12'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.components.unhealthy
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: value_size
+                      value: '22'
+                    - type: INTEGER
+                      name: decimal_places
+                      value: '0'
+                - type: graph
+                  name: Project storage used
+                  x: '0'
+                  y: '8'
+                  width: '36'
+                  height: '6'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.storage.used
+                    - type: STRING
+                      name: reference
+                      value: HARBA
+                    - type: INTEGER
+                      name: source_type
+                      value: '1'
+                - type: graph
+                  name: Repositories
+                  x: '36'
+                  y: '8'
+                  width: '36'
+                  height: '6'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.repositories
+                    - type: STRING
+                      name: reference
+                      value: HARBB
+                    - type: INTEGER
+                      name: source_type
+                      value: '1'
+                - type: graph
+                  name: Artifacts
+                  x: '0'
+                  y: '14'
+                  width: '36'
+                  height: '6'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.artifacts
+                    - type: STRING
+                      name: reference
+                      value: HARBC
+                    - type: INTEGER
+                      name: source_type
+                      value: '1'
+                - type: graph
+                  name: Task queue
+                  x: '36'
+                  y: '14'
+                  width: '36'
+                  height: '6'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: Template Harbor by HTTP
+                        key: harbor.tasks.queued
+                    - type: STRING
+                      name: reference
+                      value: HARBD
+                    - type: INTEGER
+                      name: source_type
+                      value: '1'
+      valuemaps:
+        - uuid: 8f15fd8ab35b48cdad99ca732e807fc9
+          name: Service state
+          mappings:
+            - value: '0'
+              newvalue: DOWN
+            - value: '1'
+              newvalue: UP

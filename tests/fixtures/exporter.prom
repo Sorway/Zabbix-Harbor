@@ -1,0 +1,19 @@
+# HELP harbor_health Current status of Harbor
+# TYPE harbor_health gauge
+harbor_health 1
+harbor_project_total{public="false"} 2
+harbor_project_total{public="true"} 1
+harbor_project_repo_total{project_name="production",public="false"} 12
+harbor_project_repo_total{project_name="infrastructure",public="false"} 4
+harbor_project_repo_total{project_name="library",public="true"} 0
+harbor_project_quota_usage_byte{project_name="production"} 96636764160
+harbor_project_quota_byte{project_name="production"} 107374182400
+harbor_project_quota_usage_byte{project_name="infrastructure"} 2147483648
+harbor_project_quota_byte{project_name="infrastructure"} -1
+harbor_project_quota_usage_byte{project_name="library"} 0
+harbor_project_quota_byte{project_name="library"} 0
+harbor_project_artifact_total{artifact_type="image",project_name="production",public="false"} 20
+harbor_project_artifact_total{artifact_type="chart",project_name="production",public="false"} 2
+harbor_project_artifact_total{artifact_type="image",project_name="infrastructure",public="false"} 5
+harbor_task_queue_size{instance="exporter",job="harbor",type="IMAGE_SCAN"} 3
+harbor_task_queue_size{instance="exporter",job="harbor",type="REPLICATION"} 1

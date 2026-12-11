@@ -1,5 +1,11 @@
 # Template Zabbix - Harbor
 
+[![Zabbix 8.0.x](https://img.shields.io/badge/Zabbix-8.0.x-D40000?style=for-the-badge&logo=zabbix&logoColor=white)](https://www.zabbix.com/)
+[![Harbor 2.2+](https://img.shields.io/badge/Harbor-2.2%2B-60B932?style=for-the-badge&logo=harbor&logoColor=white)](https://goharbor.io/)
+[![HTTP Agent](https://img.shields.io/badge/HTTP-Agent-0078D4?style=for-the-badge)](https://www.zabbix.com/documentation/8.0/en/manual/config/items/itemtypes/http)
+[![Discovery LLD](https://img.shields.io/badge/Discovery-LLD-008080?style=for-the-badge)](https://www.zabbix.com/documentation/8.0/en/manual/discovery/low_level_discovery)
+[![Template YAML](https://img.shields.io/badge/Template-YAML-64748B?style=for-the-badge&logo=yaml&logoColor=white)](templates/template.yaml)
+
 Template Zabbix **8.0** pour superviser une instance Harbor, ses composants et les quotas de ses projets.
 
 La supervision est effectuée à distance par le serveur ou proxy Zabbix via l'API de santé et les métriques natives de l'exporter Harbor. Aucun agent, script de collecte ou serveur Prometheus à installer.

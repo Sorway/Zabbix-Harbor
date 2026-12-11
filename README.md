@@ -11,11 +11,9 @@ La présentation du dépôt et du dashboard reprend celle de [Zabbix-Galera](htt
 | Fichier | Description |
 | --- | --- |
 | `templates/template.yaml` | Template à importer dans Zabbix 8.0, dashboard inclus. |
-| `scripts/build-template.mjs` | Générateur du template avec UUID stables pour les mises à jour. |
-| `tests/template.test.mjs` | Vérification du YAML, des références et des prétraitements JavaScript. |
-| `tests/fixtures/` | Exemples de réponses Harbor utilisés par les tests. |
+| `README.md` | Instructions d'installation et de configuration. |
 
-Seul `templates/template.yaml` est nécessaire à l'installation. Node.js sert uniquement à développer et vérifier le template.
+Seul `templates/template.yaml` est nécessaire à l'installation.
 
 ## Éléments supervisés
 
@@ -172,20 +170,6 @@ Le stockage affiché correspond à l'usage des quotas Harbor, pas à l'espace li
 Ce template ne collecte pas les résultats détaillés des scans de vulnérabilités, des réplications ou du garbage collection. Il collecte la santé des services et la taille de file fournie par l'exporter.
 
 Si une série n'existe pas dans votre version de Harbor, l'item correspondant peut être `Not supported`. Vérifier son erreur de prétraitement et la réponse brute de `/metrics`. Sur une instance sans projet ou sans tâche, certaines familles de métriques peuvent ne pas être exposées. Les quatre tuiles fixes des composants supposent les noms standard ; la découverte prend en charge les autres composants retournés par l'API.
-
-## Validation du template
-
-Pour régénérer et vérifier le template avec Node.js 22 ou supérieur :
-
-```bash
-npm ci
-npm run build
-npm test
-```
-
-Les tests vérifient la version d'export, les UUID, les références des items et du dashboard, les macros, la disposition des widgets et les prétraitements JavaScript sur des données de test : état dégradé, réponses invalides, découverte et quotas limités, illimités ou absents.
-
-Ces vérifications locales ne remplacent pas un import et un essai sur une instance Zabbix 8.0 reliée à Harbor. Le moteur natif de prétraitement Prometheus et le rendu effectif du dashboard doivent être vérifiés lors de cette recette.
 
 ## Références
 

@@ -364,6 +364,22 @@ zabbix_export:
               expression: min(/Template Harbor by HTTP/harbor.tasks.queued,10m)>{$HARBOR.QUEUE.MAX}
               name: 'Harbor: task queue is high'
               priority: WARNING
+      httptests:
+        - uuid: b91e3b94024c4dc39cc2d7a4f566b81b
+          name: Harbor availability
+          delay: '{$HARBOR.INTERVAL}'
+          attempts: '1'
+          verify_peer: YES
+          verify_host: YES
+          steps:
+            - name: Health API HTTP availability
+              url: '{$HARBOR.URL}/api/v2.0/health'
+              follow_redirects: NO
+              timeout: '{$HARBOR.TIMEOUT}'
+              status_codes: '200'
+          tags:
+            - tag: component
+              value: harbor
       discovery_rules:
         - uuid: 1d54227c13bc47ecb7ec0c8b372b70e5
           name: 'Harbor: component discovery'
@@ -990,3 +1006,14 @@ zabbix_export:
               newvalue: DOWN
             - value: '1'
               newvalue: UP
+  triggers:
+    - uuid: f409bd4111d44c44a49ef44d1207df79
+      expression: last(/Template Harbor by HTTP/web.test.fail[Harbor availability])<>0
+      name: 'Harbor: service unavailable'
+      priority: HIGH
+      description: 'The health API HTTP check failed (network, DNS, TLS, timeout or HTTP status other than 200). Recovers on the next successful check. HTTP 200 responses with invalid health data are covered by the no valid health data trigger.'
+      tags:
+        - tag: component
+          value: harbor
+        - tag: scope
+          value: availability

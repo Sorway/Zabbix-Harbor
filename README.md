@@ -76,6 +76,7 @@ Par exemple, `^(production|infrastructure)$` limite la découverte à ces deux p
 
 | Condition | Fenêtre évaluée | Sévérité |
 | --- | --- | --- |
+| Service indisponible (réseau, DNS, TLS, timeout ou HTTP différent de 200) | Premier échec, contrôle toutes les `{$HARBOR.INTERVAL}` | High |
 | Santé globale dégradée | 3 min | High |
 | Exporter dégradé | 3 min | Warning |
 | Composant indisponible | 3 min | High |
@@ -85,7 +86,9 @@ Par exemple, `^(production|infrastructure)$` limite la découverte à ces deux p
 | Quota supérieur à `{$HARBOR.QUOTA.CRIT}` | 5 min | High |
 | File de tâches supérieure à `{$HARBOR.QUEUE.MAX}` | 10 min | Warning |
 
-Les conditions doivent être vraies sur tous les échantillons disponibles dans la fenêtre. Ces fenêtres ne garantissent donc pas un délai d'attente complet après l'import. L'alerte critique de quota masque l'avertissement.
+Le scénario web `Harbor availability` vérifie `/api/v2.0/health` indépendamment du décodage JSON. Il déclenche `Harbor: service unavailable` dès le premier échec et rétablit l'état OK au prochain contrôle réussi. Une réponse HTTP 200 contenant des données de santé invalides reste couverte par `Harbor: no valid health data` après `{$HARBOR.NODATA}`. Les alertes d'absence de données peuvent aussi se déclencher pendant une indisponibilité prolongée.
+
+Pour les alertes avec une fenêtre de valeurs, les conditions doivent être vraies sur tous les échantillons disponibles dans la fenêtre. Ces fenêtres ne garantissent donc pas un délai d'attente complet après l'import. L'alerte critique de quota masque l'avertissement.
 
 Un quota illimité (`-1`) ou nul donne `0 %` pour le calcul des alertes. Sa valeur brute reste disponible.
 
@@ -100,7 +103,7 @@ curl --fail --show-error --silent http://harbor.example.com:9090/metrics
 
 La réponse de santé doit contenir `status` et un tableau `components`. Les métriques doivent contenir `harbor_health`.
 
-Les items HTTP vérifient les certificats TLS et ne suivent pas les redirections. Avec une autorité de certification interne, installer sa chaîne de confiance sur le serveur ou proxy Zabbix. Si un reverse proxy impose une authentification, la configurer sur les items `Harbor: get health` et `Harbor: get exporter metrics`.
+Les items HTTP et le scénario web vérifient les certificats TLS et ne suivent pas les redirections. Avec une autorité de certification interne, installer sa chaîne de confiance sur le serveur ou proxy Zabbix. Si un reverse proxy impose une authentification, la configurer sur les items `Harbor: get health` et `Harbor: get exporter metrics`, ainsi que sur le scénario web `Harbor availability`.
 
 Si un item passe en `Not supported`, consulter son erreur de prétraitement et la réponse de l'exporter. Les séries exposées dépendent de la version de Harbor et des composants installés ; certaines peuvent être absentes sur une instance sans projet ou sans tâche. Une métrique absente n'est pas remplacée par zéro.
 
